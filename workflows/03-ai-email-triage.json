@@ -1,0 +1,394 @@
+{
+  "name": "AI Email Triage + Draft Replies",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": true,
+        "filters": {
+          "labelIds": [
+            "INBOX"
+          ],
+          "readStatus": "unread"
+        },
+        "options": {}
+      },
+      "id": "b19c96de-72d7-48a1-94d8-789d40892e3e",
+      "name": "New email",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "61f6ea99-3c2c-4ced-bd99-fd753cef198a",
+              "name": "message_id",
+              "value": "={{ $json.id }}",
+              "type": "string"
+            },
+            {
+              "id": "b112a04a-33d8-4e1b-a816-bedc4b26d99b",
+              "name": "thread_id",
+              "value": "={{ $json.threadId }}",
+              "type": "string"
+            },
+            {
+              "id": "c31ecc0e-966e-4a3c-99a1-52429893295f",
+              "name": "from",
+              "value": "={{ $json.From }}",
+              "type": "string"
+            },
+            {
+              "id": "665a9e4f-3dac-4ed5-bb59-d10d8fd591a4",
+              "name": "subject",
+              "value": "={{ $json.Subject }}",
+              "type": "string"
+            },
+            {
+              "id": "250c5831-0114-49c5-ac2d-2930dd91d476",
+              "name": "body",
+              "value": "={{ ($json.snippet || '').slice(0, 4000) }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "074255aa-134b-4687-874a-6d4e882af178",
+      "name": "Extract email",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'gpt-4o-mini', temperature: 0.2, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: \"You triage a company's shared inbox. Return JSON with keys: category (one of: 'support', 'sales', 'billing', 'spam', 'other'), urgency ('high', 'normal', 'low'), sentiment ('positive','neutral','negative'), summary (max 25 words), draft_reply (polite reply addressing the sender's actual request; empty string for spam). Urgency is high for outages, legal threats, payment failures or angry customers.\" }, { role: 'user', content: 'From: ' + $json.from + '\\nSubject: ' + $json.subject + '\\n\\n' + $json.body } ] }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "b104102c-1465-456f-9ab4-f489369cd055",
+      "name": "AI: classify & draft",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Parse the model's JSON reply and merge it with the original record.\nconst original = $('Extract email').item.json;\nlet ai = {};\ntry {\n  ai = JSON.parse($json.choices[0].message.content);\n} catch (e) {\n  ai = { parse_error: String(e) };\n}\nreturn { json: { ...original, ...{\"category\": \"other\", \"urgency\": \"normal\", \"summary\": \"\", \"draft_reply\": \"\"}, ...ai, processed_at: new Date().toISOString() } };"
+      },
+      "id": "1ccfd9eb-41a7-4fd8-837b-52985fd38570",
+      "name": "Parse AI result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose"
+                },
+                "conditions": [
+                  {
+                    "id": "61584587-ee89-4f6f-a62e-7ea2fe588dc4",
+                    "leftValue": "={{ $json.category }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "spam"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "spam"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose"
+                },
+                "conditions": [
+                  {
+                    "id": "a6894fab-6efb-40fe-9ebf-01e27d82e327",
+                    "leftValue": "={{ $json.urgency }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "high"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "urgent"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "normal"
+        }
+      },
+      "id": "0695250e-f83b-4c3c-aabb-d90d878c7ca7",
+      "name": "Route by category",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        880,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "markAsRead",
+        "messageId": "={{ $json.message_id }}"
+      },
+      "id": "904e7327-f703-48b9-a20a-e3ba1b2144ac",
+      "name": "Archive spam",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1140,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#urgent-inbox",
+          "mode": "name"
+        },
+        "text": "=:rotating_light: *Urgent {{ $json.category }} email* ({{ $json.sentiment }})\n*From:* {{ $json.from }}\n*Subject:* {{ $json.subject }}\n> {{ $json.summary }}\nA draft reply is waiting in Gmail.",
+        "otherOptions": {}
+      },
+      "id": "6206aa42-33d6-44ac-8f8e-8c11cea722e2",
+      "name": "Alert on Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        1140,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "draft",
+        "subject": "=Re: {{ $('Parse AI result').item.json.subject }}",
+        "emailType": "text",
+        "message": "={{ $('Parse AI result').item.json.draft_reply }}",
+        "options": {
+          "threadId": "={{ $('Parse AI result').item.json.thread_id }}",
+          "sendTo": "={{ $('Parse AI result').item.json.from }}"
+        }
+      },
+      "id": "58e5147c-ffcb-4f99-8dd9-70874d66bef1",
+      "name": "Save draft reply",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1380,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "",
+          "mode": "list"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Inbox log"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Date": "={{ $('Parse AI result').item.json.processed_at }}",
+            "From": "={{ $('Parse AI result').item.json.from }}",
+            "Subject": "={{ $('Parse AI result').item.json.subject }}",
+            "Category": "={{ $('Parse AI result').item.json.category }}",
+            "Urgency": "={{ $('Parse AI result').item.json.urgency }}",
+            "Summary": "={{ $('Parse AI result').item.json.summary }}"
+          },
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "dc4c6c21-bd20-4faf-b04a-0a5582da54af",
+      "name": "Log to sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1600,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## AI inbox triage\nEvery new email in a shared inbox:\n\n- AI classifies **category / urgency / sentiment** and summarises\n- Spam → marked read\n- Urgent → Slack alert\n- All real mail → AI draft reply saved **in the same Gmail thread** (human approves)\n- Everything logged to Google Sheets for reporting",
+        "height": 300,
+        "width": 520
+      },
+      "id": "6e4eb6bb-2f2b-4dd0-a1f4-ef83e84f08a7",
+      "name": "Note ebb22b",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -60
+      ]
+    }
+  ],
+  "connections": {
+    "New email": {
+      "main": [
+        [
+          {
+            "node": "Extract email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract email": {
+      "main": [
+        [
+          {
+            "node": "AI: classify & draft",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI: classify & draft": {
+      "main": [
+        [
+          {
+            "node": "Parse AI result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse AI result": {
+      "main": [
+        [
+          {
+            "node": "Route by category",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by category": {
+      "main": [
+        [
+          {
+            "node": "Archive spam",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Alert on Slack",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Save draft reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert on Slack": {
+      "main": [
+        [
+          {
+            "node": "Save draft reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save draft reply": {
+      "main": [
+        [
+          {
+            "node": "Log to sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

@@ -1,0 +1,263 @@
+{
+  "name": "Daily AI News Briefing → Slack",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * 1-5"
+            }
+          ]
+        }
+      },
+      "id": "87ca2ba4-d67b-4273-b521-78ba0ea7bdde",
+      "name": "Every weekday 8:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Edit this list to track any industry\nreturn [\n  {\n    \"json\": {\n      \"url\": \"https://techcrunch.com/category/artificial-intelligence/feed/\"\n    }\n  },\n  {\n    \"json\": {\n      \"url\": \"https://www.theverge.com/rss/ai-artificial-intelligence/index.xml\"\n    }\n  },\n  {\n    \"json\": {\n      \"url\": \"https://hnrss.org/newest?q=AI&points=100\"\n    }\n  }\n];"
+      },
+      "id": "e4917b7d-1077-4a50-b2ab-c7cbe3b2c769",
+      "name": "Feed list",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "options": {
+          "ignoreSSL": false
+        }
+      },
+      "id": "07bd8512-7334-451a-b8a5-3f7b416a3b43",
+      "name": "Read RSS",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.1,
+      "position": [
+        440,
+        300
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const cutoff = Date.now() - 24 * 60 * 60 * 1000;\nconst seen = new Set();\nconst articles = [];\nfor (const { json: a } of $input.all()) {\n  const date = new Date(a.isoDate || a.pubDate || 0).getTime();\n  const key = (a.title || '').toLowerCase().trim();\n  if (!a.title || date < cutoff || seen.has(key)) continue;\n  seen.add(key);\n  articles.push({\n    title: a.title,\n    link: a.link,\n    source: (a.link || '').split('/')[2],\n    snippet: (a.contentSnippet || '').slice(0, 300),\n  });\n}\nreturn [{ json: { count: articles.length, articles: articles.slice(0, 30) } }];"
+      },
+      "id": "eab548bc-0929-4394-8cd5-9b7d42d36dd2",
+      "name": "Last 24h, dedupe",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "1e18d95f-0de0-4e27-a124-4eb29970b421",
+              "leftValue": "={{ $json.count }}",
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              },
+              "rightValue": 0
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f62cb284-4ab8-4494-ad51-78d8ecac92ff",
+      "name": "Anything new?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        880,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'gpt-4o-mini', temperature: 0.2, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: \"You write a concise daily industry briefing for busy executives. You receive a JSON list of articles (title, link, source, snippet). Return JSON with keys: headline (one punchy line), items (array of max 6 objects {title, why_it_matters (one sentence), link}, most important first; merge duplicates covering the same story), trend (one sentence on the overall theme of the day).\" }, { role: 'user', content: JSON.stringify($json.articles) } ] }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "b53d12ff-544a-4e6b-9aa9-ce41a6c26392",
+      "name": "AI: write briefing",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        220
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = JSON.parse($json.choices[0].message.content);\nconst lines = d.items.map((it, i) => `${i + 1}. <${it.link}|${it.title}>\\n   _${it.why_it_matters}_`);\nconst text = `:newspaper: *${d.headline}*\\n\\n${lines.join('\\n')}\\n\\n:bulb: ${d.trend}`;\nreturn [{ json: { text } }];"
+      },
+      "id": "c3109ed3-ecdf-48c5-a426-1919a008b870",
+      "name": "Format message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#daily-briefing",
+          "mode": "name"
+        },
+        "text": "={{ $json.text }}",
+        "otherOptions": {
+          "unfurl_links": false
+        }
+      },
+      "id": "b2ca2763-14f6-4304-9e87-e824fad2992b",
+      "name": "Post to Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        1540,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Daily AI news briefing\nWeekdays at 8:00:\n\n- Pulls several RSS feeds (edit **Feed list**)\n- Keeps last 24h, removes duplicates\n- AI ranks, merges and explains *why it matters*\n- Posts a clean digest to Slack (or email / Teams / Telegram)",
+        "height": 260,
+        "width": 480
+      },
+      "id": "0a55af1c-dce8-48df-ad51-6d42c2d046ab",
+      "name": "Note 74519f",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -40
+      ]
+    }
+  ],
+  "connections": {
+    "Every weekday 8:00": {
+      "main": [
+        [
+          {
+            "node": "Feed list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Feed list": {
+      "main": [
+        [
+          {
+            "node": "Read RSS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read RSS": {
+      "main": [
+        [
+          {
+            "node": "Last 24h, dedupe",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Last 24h, dedupe": {
+      "main": [
+        [
+          {
+            "node": "Anything new?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything new?": {
+      "main": [
+        [
+          {
+            "node": "AI: write briefing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI: write briefing": {
+      "main": [
+        [
+          {
+            "node": "Format message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format message": {
+      "main": [
+        [
+          {
+            "node": "Post to Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

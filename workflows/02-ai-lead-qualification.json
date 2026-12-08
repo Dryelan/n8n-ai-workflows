@@ -1,0 +1,326 @@
+{
+  "name": "AI Lead Qualification → CRM + Slack",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "new-lead",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "012e5e5c-40a9-435e-bff2-e432d7aebaf1",
+      "name": "New lead (form webhook)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "064113f2-b974-42ca-ba3d-ea2b4cfa3c96"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "37c38f8d-34aa-4fdf-af5d-7becc0d45723",
+              "name": "name",
+              "value": "={{ $json.body.name }}",
+              "type": "string"
+            },
+            {
+              "id": "a6395049-abd1-4a19-81de-f25ecdc1e564",
+              "name": "email",
+              "value": "={{ $json.body.email.toLowerCase().trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "d3b5e1b2-bfa6-4512-8e62-727202ce0a8d",
+              "name": "company",
+              "value": "={{ $json.body.company || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "3a075917-4ad1-419b-a335-a0ac64d927ec",
+              "name": "budget",
+              "value": "={{ $json.body.budget || 'not stated' }}",
+              "type": "string"
+            },
+            {
+              "id": "2829c685-ebb2-40ee-a18a-e7fd567ac19c",
+              "name": "message",
+              "value": "={{ $json.body.message }}",
+              "type": "string"
+            },
+            {
+              "id": "72859d5e-7f90-46b8-8979-af65fbb7323e",
+              "name": "source",
+              "value": "={{ $json.body.source || 'website' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "08ad9624-8a2a-44bb-a202-117acebb2ac0",
+      "name": "Normalize fields",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'gpt-4o-mini', temperature: 0.2, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: \"You qualify inbound B2B sales leads. Return JSON with keys: score (0-100 integer, likelihood to buy within 90 days), tier ('hot' if score>=70, 'warm' if 40-69, else 'cold'), company_size_guess (string), need_summary (one sentence), red_flags (array of strings), reply_email (a short, friendly, personalised first reply signed 'The Team'). Be strict: vague messages, free email domains and students score low.\" }, { role: 'user', content: JSON.stringify($json) } ] }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "bd1671e0-7732-4c92-95d1-95bf6a22c9fa",
+      "name": "AI: score & draft reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Parse the model's JSON reply and merge it with the original record.\nconst original = $('Normalize fields').item.json;\nlet ai = {};\ntry {\n  ai = JSON.parse($json.choices[0].message.content);\n} catch (e) {\n  ai = { parse_error: String(e) };\n}\nreturn { json: { ...original, ...{\"score\": 0, \"tier\": \"cold\", \"need_summary\": \"\", \"red_flags\": [], \"reply_email\": \"\"}, ...ai, processed_at: new Date().toISOString() } };"
+      },
+      "id": "8ecadae3-08bc-40c9-bb38-ad837761662d",
+      "name": "Parse AI result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "",
+          "mode": "list"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Leads"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Date": "={{ $json.processed_at }}",
+            "Name": "={{ $json.name }}",
+            "Email": "={{ $json.email }}",
+            "Company": "={{ $json.company }}",
+            "Score": "={{ $json.score }}",
+            "Tier": "={{ $json.tier }}",
+            "Need": "={{ $json.need_summary }}",
+            "Red flags": "={{ $json.red_flags.join('; ') }}",
+            "Source": "={{ $json.source }}"
+          },
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "d42df3ed-2f1a-4805-9f61-b4bdafc91cc6",
+      "name": "Log to CRM sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        880,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "484556d7-6656-4dab-aaa8-22e15dcf215f",
+              "leftValue": "={{ $('Parse AI result').item.json.score }}",
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              },
+              "rightValue": 70
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "89018b93-e7ea-4274-ae2b-8e03669276d6",
+      "name": "Hot lead?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#sales",
+          "mode": "name"
+        },
+        "text": "=:fire: *Hot lead, score {{ $('Parse AI result').item.json.score }}/100*\n*{{ $('Parse AI result').item.json.name }}* ({{ $('Parse AI result').item.json.company }}), {{ $('Parse AI result').item.json.email }}\n> {{ $('Parse AI result').item.json.need_summary }}\nBudget: {{ $('Parse AI result').item.json.budget }}",
+        "otherOptions": {}
+      },
+      "id": "38547e3d-037e-450c-944a-797b14743997",
+      "name": "Ping sales on Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        1340,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "draft",
+        "subject": "=Re: your enquiry{{ $('Parse AI result').item.json.company ? ' - ' + $('Parse AI result').item.json.company : '' }}",
+        "emailType": "text",
+        "message": "={{ $('Parse AI result').item.json.reply_email }}",
+        "options": {
+          "sendTo": "={{ $('Parse AI result').item.json.email }}"
+        }
+      },
+      "id": "16cf41d6-a345-4097-909a-023dd1d3bf9a",
+      "name": "Draft reply in Gmail",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1340,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## AI lead qualification\nForm/Typeform/Webflow → webhook.\n\n- AI scores the lead 0–100, summarises the need, flags red flags\n- Every lead logged to Google Sheets (CRM)\n- **Hot (≥70)** → instant Slack ping to sales\n- Others → personalised reply saved as a Gmail **draft** for review\n\nSwap Sheets for HubSpot/Pipedrive in one node.",
+        "height": 300,
+        "width": 520
+      },
+      "id": "e3dfdfc2-d7fd-4258-be62-71b48bbdba57",
+      "name": "Note 2267ef",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -40
+      ]
+    }
+  ],
+  "connections": {
+    "New lead (form webhook)": {
+      "main": [
+        [
+          {
+            "node": "Normalize fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize fields": {
+      "main": [
+        [
+          {
+            "node": "AI: score & draft reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI: score & draft reply": {
+      "main": [
+        [
+          {
+            "node": "Parse AI result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse AI result": {
+      "main": [
+        [
+          {
+            "node": "Log to CRM sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log to CRM sheet": {
+      "main": [
+        [
+          {
+            "node": "Hot lead?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hot lead?": {
+      "main": [
+        [
+          {
+            "node": "Ping sales on Slack",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Draft reply in Gmail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

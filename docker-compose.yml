@@ -1,0 +1,20 @@
+# One command: n8n + the RAG knowledge-base API it calls in workflow 01.
+# Clone https://github.com/Dryelan/rag-doc-qa next to this repo first.
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:latest
+    ports: ["5678:5678"]
+    environment:
+      - GENERIC_TIMEZONE=UTC
+      - N8N_SECURE_COOKIE=false   # local use only; remove behind HTTPS
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./workflows:/workflows:ro
+  rag-api:
+    build: ../rag-doc-qa
+    command: uvicorn api:app --host 0.0.0.0 --port 8000
+    ports: ["8000:8000"]
+    env_file: ../rag-doc-qa/.env
+    volumes: ["../rag-doc-qa/data:/app/data"]
+volumes:
+  n8n_data:

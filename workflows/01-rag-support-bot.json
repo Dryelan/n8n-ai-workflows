@@ -1,0 +1,265 @@
+{
+  "name": "AI Support Bot (RAG knowledge base)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "support-bot",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "ccee65d0-0188-4811-91d1-a58b841bfdfa",
+      "name": "Incoming question",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "f2cf065f-d383-4d1c-b232-b72a03e543a5"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "54db9a01-7ccf-45a9-9653-1bd412444809",
+              "name": "rag_api_url",
+              "value": "http://localhost:8000",
+              "type": "string"
+            },
+            {
+              "id": "e0e27356-f410-4530-ad0a-b3a085171dce",
+              "name": "rag_api_token",
+              "value": "",
+              "type": "string"
+            },
+            {
+              "id": "bb5b7449-2d6c-426f-bc15-78aa445a0f2c",
+              "name": "question",
+              "value": "={{ $json.body.question }}",
+              "type": "string"
+            },
+            {
+              "id": "0f504207-3b26-46a9-844a-fd423e956a94",
+              "name": "customer_email",
+              "value": "={{ $json.body.email || 'unknown' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "1249707a-9012-4a74-b0ca-e9f82039bbd1",
+      "name": "Settings",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.rag_api_url }}/ask",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.rag_api_token }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ question: $json.question }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "70f9d572-87ba-4c1d-92ce-4cc19a913405",
+      "name": "Ask knowledge base",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "72640742-3761-47c4-a898-0376a2877eab",
+              "leftValue": "={{ $json.found }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "87804a1d-df95-48fc-8445-2ba5e9012f92",
+      "name": "Answer found?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'answered', answer: $json.answer, sources: [...new Set($json.sources.map(s => s.citation))] }) }}",
+        "options": {}
+      },
+      "id": "556de2f1-6cf5-4b5e-b61e-d3431612157b",
+      "name": "Reply with answer",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        900,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'escalated', answer: \"Thanks for your question! I couldn't find this in our docs, so I've passed it to our team. You'll hear back by email shortly.\" }) }}",
+        "options": {}
+      },
+      "id": "42a6cb17-435a-4239-a8d0-85ca20ab8c4f",
+      "name": "Reply: escalated",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        900,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#support",
+          "mode": "name"
+        },
+        "text": "=:raising_hand: *Unanswered customer question*\n*From:* {{ $('Settings').item.json.customer_email }}\n*Question:* {{ $('Settings').item.json.question }}\n_Not covered by the knowledge base. Consider adding it to the docs._",
+        "otherOptions": {}
+      },
+      "id": "7b6932dc-edfe-4ca5-a914-b52092a8140c",
+      "name": "Alert support team",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        1120,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## RAG support bot\nPOST `{\"question\": \"...\", \"email\": \"...\"}` to the webhook.\n\n1. Asks the **rag-doc-qa** API (answers only from your docs, with citations)\n2. Found → replies instantly with answer + sources\n3. Not found → polite fallback + Slack alert so a human follows up\n\nSet `rag_api_url` in **Settings**.",
+        "height": 280,
+        "width": 520
+      },
+      "id": "27e6d9be-3ce8-43ba-86f7-c67c86879be5",
+      "name": "Note bc151f",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -20
+      ]
+    }
+  ],
+  "connections": {
+    "Incoming question": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Ask knowledge base",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask knowledge base": {
+      "main": [
+        [
+          {
+            "node": "Answer found?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer found?": {
+      "main": [
+        [
+          {
+            "node": "Reply with answer",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reply: escalated",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reply: escalated": {
+      "main": [
+        [
+          {
+            "node": "Alert support team",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
